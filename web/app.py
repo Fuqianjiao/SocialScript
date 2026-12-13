@@ -16,9 +16,9 @@ import asyncio
 from pathlib import Path
 from urllib.parse import quote
 
-# 添加项目路径
-sys.path.insert(0, str(Path(__file__).parent))
-sys.path.insert(0, str(Path(__file__).parent.parent / "douyin-video" / "scripts"))
+# 兼容直接运行 python web/app.py。
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -28,16 +28,23 @@ import uvicorn
 import requests
 
 # 导入抖音处理模块
-from douyin_downloader import get_video_info, extract_text, HEADERS
-from xiaohongshu_downloader import get_xiaohongshu_video_info, extract_xiaohongshu_text
+from douyin_mcp_server.douyin import get_video_info, sanitize_title, HEADERS
+from douyin_mcp_server.extraction import ExtractMode, extract_content
+from douyin_mcp_server.network import DOUYIN_MEDIA, XHS_MEDIA, safe_get
 
 app = FastAPI(title="SocialScript 社媒运营口播提取工具", version="1.0.0")
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 VIDEO_INFO_CACHE: dict[str, dict] = {}
 
 
-def is_xiaohongshu_url(value: str) -> bool:
-    return bool(re.search(r"https?://(?:[^/]+\.)?(?:xiaohongshu\.com|xhslink\.com|xhslink\.cn)(?:[/:?#]|$)", value, re.I))
+class AgentExtractRequest(BaseModel):
+    url: str
+    extract_mode: ExtractMode = "all"
+
+
+@app.post("/api/v1/extract")
+async def extract_for_agent(req: AgentExtractRequest):
+    return await asyncio.to_thread(extract_content, req.url, req.extract_mode)
 
 
 class VideoRequest(BaseModel):
@@ -84,70 +91,46 @@ async def health_check():
     }
 
 
+async def _extract_for_web(req: VideoRequest, mode: ExtractMode) -> dict:
+    return await asyncio.to_thread(
+        extract_content, req.url, mode, api_key=req.api_key,
+        model=req.model.strip() or None, douyin_cookie=req.douyin_cookie,
+        xiaohongshu_cookie=req.xiaohongshu_cookie, siliconflow_only=True
+    )
+
+
+def _legacy_video_fields(result: dict) -> dict:
+    title = result["title"]
+    if result["platform"] == "douyin" and result["body_text"] is not None:
+        title = result["body_text"].strip() or f"douyin_{result['content_id']}"
+    fields = dict(video_id=result["content_id"], title=sanitize_title(title.strip()),
+                  download_url=result["media"]["download_url"])
+    VIDEO_INFO_CACHE[fields["video_id"]] = {
+        "url": fields["download_url"], "platform": result["platform"], **fields
+    }
+    return fields
+
+
 @app.post("/api/video/info", response_model=VideoInfoResponse)
 async def get_info(req: VideoRequest):
-    """获取视频信息（无需 API_KEY）"""
-    try:
-        if is_xiaohongshu_url(req.url):
-            info = await asyncio.to_thread(
-                get_xiaohongshu_video_info,
-                req.url,
-                req.xiaohongshu_cookie or os.getenv("XIAOHONGSHU_COOKIE", ""),
-            )
-        else:
-            douyin_cookie = req.douyin_cookie or os.getenv("DOUYIN_COOKIE", "")
-            info = await asyncio.to_thread(get_video_info, req.url, douyin_cookie)
-        VIDEO_INFO_CACHE[info["video_id"]] = info
-        return VideoInfoResponse(
-            success=True,
-            video_id=info["video_id"],
-            title=info["title"],
-            download_url=info["url"]
-        )
-    except Exception as e:
-        return VideoInfoResponse(success=False, error=str(e))
+    result = await _extract_for_web(req, "metadata")
+    if not result["success"]:
+        return VideoInfoResponse(success=False, error=result["error"]["message"])
+    if not result["media"]["download_url"]:
+        return VideoInfoResponse(success=False, error="作品中没有可用的视频")
+    return VideoInfoResponse(success=True, **_legacy_video_fields(result))
 
 
 @app.post("/api/video/extract", response_model=ExtractResponse)
 async def extract_transcript(req: VideoRequest):
-    """提取视频文案（需要 API_KEY）"""
-    # 优先使用请求中的 API Key，其次使用环境变量
-    api_key = req.api_key or os.getenv("API_KEY", "")
-    if not api_key:
-        return ExtractResponse(
-            success=False,
-            error="请先配置 API Key"
-        )
-
-    try:
-        model = req.model.strip() or "TeleAI/TeleSpeechASR"
-        if is_xiaohongshu_url(req.url):
-            result = await asyncio.to_thread(
-                extract_xiaohongshu_text,
-                req.url,
-                api_key,
-                model,
-                req.xiaohongshu_cookie or os.getenv("XIAOHONGSHU_COOKIE", ""),
-            )
-        else:
-            result = await asyncio.to_thread(
-                extract_text,
-                req.url,
-                api_key=api_key,
-                model=model,
-                show_progress=False,
-                douyin_cookie=req.douyin_cookie or os.getenv("DOUYIN_COOKIE", "")
-            )
-        VIDEO_INFO_CACHE[result["video_info"]["video_id"]] = result["video_info"]
-        return ExtractResponse(
-            success=True,
-            video_id=result["video_info"]["video_id"],
-            title=result["video_info"]["title"],
-            text=result["text"],
-            download_url=result["video_info"]["url"]
-        )
-    except Exception as e:
-        return ExtractResponse(success=False, error=str(e))
+    if not (req.api_key or os.getenv("API_KEY")):
+        return ExtractResponse(success=False, error="请先配置 API Key")
+    result = await _extract_for_web(req, "all")
+    if not result["success"]:
+        return ExtractResponse(success=False, error=result["error"]["message"])
+    if not result["media"]["download_url"]:
+        return ExtractResponse(success=False, error="作品中没有可用的视频")
+    return ExtractResponse(success=True, text=result["spoken_text"], **_legacy_video_fields(result))
 
 
 def _content_disposition(filename: str) -> str:
@@ -183,17 +166,22 @@ async def download_video(video_id: str, filename: str = "video.mp4"):
             'Connection': 'keep-alive',
         }
 
-        response = await asyncio.to_thread(
-            requests.get, info["url"], headers=download_headers, stream=True, allow_redirects=True
-        )
-        response.raise_for_status()
+        domains = XHS_MEDIA if info.get("platform") == "xiaohongshu" else DOUYIN_MEDIA
+        if not info["url"]:
+            raise HTTPException(status_code=404, detail="作品没有可下载的视频")
+        response = await asyncio.to_thread(safe_get, requests.get, info["url"], domains,
+                                           headers=download_headers, stream=True, timeout=60)
+        try:
+            response.raise_for_status()
+        except requests.HTTPError:
+            response.close()
+            raise
 
         content_length = response.headers.get("content-length", "")
 
         def iter_content():
-            for chunk in response.iter_content(chunk_size=8192):
-                if chunk:
-                    yield chunk
+            with response:
+                yield from response.iter_content(chunk_size=8192)
 
         headers = {
             "Content-Disposition": _content_disposition(filename),
@@ -206,6 +194,8 @@ async def download_video(video_id: str, filename: str = "video.mp4"):
             media_type="video/mp4",
             headers=headers
         )
+    except HTTPException:
+        raise
     except requests.exceptions.HTTPError as e:
         raise HTTPException(status_code=e.response.status_code, detail=f"下载失败: {e.response.status_code}")
     except Exception as e:

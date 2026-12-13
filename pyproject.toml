@@ -44,3 +44,4 @@ Issues = "https://github.com/Fuqianjiao/SocialScript/issues"
 
 [project.scripts]
 douyin-mcp-server = "douyin_mcp_server.server:main"
+socialscript = "douyin_mcp_server.cli:main"

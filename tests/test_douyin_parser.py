@@ -39,6 +39,13 @@ class _FakeHandler:
 
 class _FakeVideoResponse:
     headers = {"content-length": "4"}
+    is_redirect = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
 
     @staticmethod
     def raise_for_status():
@@ -85,7 +92,7 @@ class DouyinParserTests(unittest.TestCase):
         video_info = {
             "video_id": "1234567890123456789",
             "title": "测试视频",
-            "url": "https://video.example/test.mp4",
+            "url": "https://v.douyinvod.com/test.mp4",
         }
 
         with tempfile.TemporaryDirectory() as output_dir:

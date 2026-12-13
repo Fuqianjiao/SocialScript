@@ -43,6 +43,20 @@ API Key 与平台 Cookie 保存在浏览器本地，仅在解析时发送给本�
 
 ---
 
+## Agent 接入
+
+三个入口使用同一套抖音和小红书提取逻辑，可传分享链接或包含链接的分享文字：
+
+| 入口 | 调用方式 |
+| --- | --- |
+| CLI | `uv run socialscript extract "分享链接" --mode all --format json` |
+| HTTP | `POST /api/v1/extract`，请求体为 `{"url":"分享链接","extract_mode":"all"}` |
+| MCP | 使用现有 stdio 配置，调用 `extract_social_content(url, extract_mode="all")` |
+
+`metadata` 返回作品正文，不调用 ASR。`spoken` 仅提取口播。`all` 同时提取正文与口播。结果中的 `body_text` 是发布者填写的原文，`spoken_text` 是音频转写。未提取的字段为 `null`，空文本为 `""`。图文在 `all` 模式下返回正文和提示。转写失败时，`error.code` 提供可判断的错误码，已提取到的正文仍随结果返回。CLI 成功退出码为 0，提取失败为 1。
+
+从运行环境配置 `API_KEY`（硅基流动）或 `DASHSCOPE_API_KEY`（百炼），并按平台配置 `DOUYIN_COOKIE` 和 `XIAOHONGSHU_COOKIE`。HTTP 使用 WebUI 所在服务，默认监听本机。跨机器调用时需由部署方配置访问控制。原 WebUI 路由和抖音 MCP 工具继续可用。
+
 ## 🌐 WebUI (推荐)
 
 最简单的使用方式，打开浏览器即可使用。

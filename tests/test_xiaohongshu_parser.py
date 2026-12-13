@@ -22,23 +22,27 @@ class XiaohongshuParserTests(unittest.TestCase):
             "?xsec_token=token-value&xsec_source=app_share"
         )
         short_response = Mock()
+        short_response.is_redirect = True
         short_response.url = "https://xhslink.cn/o/APQYdVaTzdv"
         short_response.headers = {"location": note_url}
 
         note_response = Mock()
+        note_response.is_redirect = True
         note_response.url = note_url
         note_response.headers = {
             "location": "https://www.xiaohongshu.com/login?redirectPath=" + note_url
         }
 
         response = Mock()
+        response.is_redirect = False
         response.url = "https://www.xiaohongshu.com/login"
         response.headers = {}
         response.history = [short_response, note_response]
         response.raise_for_status.return_value = None
 
         processor = XiaohongshuProcessor()
-        with patch("xiaohongshu_downloader.requests.get", return_value=response):
+        with patch("xiaohongshu_downloader.requests.get",
+                   side_effect=[short_response, note_response, response]):
             note_id, detail_url = processor._resolve_note(
                 "https://xhslink.cn/o/APQYdVaTzdv"
             )
@@ -105,6 +109,7 @@ class XiaohongshuParserTests(unittest.TestCase):
 
     def test_download_video_resumes_after_connection_break(self):
         first = Mock()
+        first.is_redirect = False
         first.status_code = 200
         first.headers = {"content-type": "video/mp4", "content-length": "6"}
         first.__enter__ = Mock(return_value=first)
@@ -118,6 +123,7 @@ class XiaohongshuParserTests(unittest.TestCase):
         first.iter_content.side_effect = interrupted_chunks
 
         second = Mock()
+        second.is_redirect = False
         second.status_code = 206
         second.headers = {
             "content-type": "video/mp4",
@@ -134,7 +140,7 @@ class XiaohongshuParserTests(unittest.TestCase):
                 patch("xiaohongshu_downloader.requests.get", side_effect=[first, second]) as get, \
                 patch("xiaohongshu_downloader.time.sleep"):
             path = processor.download_video(
-                {"url": "https://example.com/video.mp4", "video_id": "note"},
+                {"url": "https://sns-video.xhscdn.com/video.mp4", "video_id": "note"},
                 Path(temp_dir),
                 show_progress=False,
             )
