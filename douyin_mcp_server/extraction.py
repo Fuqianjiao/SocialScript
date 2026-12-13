@@ -5,7 +5,7 @@ import shutil
 from typing import Literal
 from urllib.parse import urlsplit
 
-from .douyin import DouyinProcessor
+from .douyin import DouyinProcessor, NoAudioError
 from .xiaohongshu import XiaohongshuProcessor
 
 ExtractMode = Literal["metadata", "spoken", "all"]
@@ -82,10 +82,19 @@ def extract_content(url: str, extract_mode: ExtractMode = "all", *,
                 return fail("NO_VIDEO", "作品没有可转写的视频")
             if not (key or dashscope_key):
                 return fail("ASR_KEY_REQUIRED", "请配置语音识别 API Key")
-            stage = "DOWNLOAD_FAILED"
-            video = processor.download_video(info, show_progress=False)
-            stage = "AUDIO_FAILED"
-            audio = processor.extract_audio(video, show_progress=False)
+            candidates = info.get("spoken_video_urls") or [info["url"]]
+            for index, media_url in enumerate(candidates):
+                stage = "DOWNLOAD_FAILED"
+                video = processor.download_video({**info, "url": media_url}, show_progress=False)
+                stage = "AUDIO_FAILED"
+                try:
+                    audio = processor.extract_audio(video, show_progress=False)
+                except NoAudioError:
+                    if index == len(candidates) - 1:
+                        raise
+                    video.unlink()
+                else:
+                    break
             stage = "ASR_FAILED"
             if dashscope_key:
                 from .asr_module import create_asr_instance
@@ -104,7 +113,7 @@ def extract_content(url: str, extract_mode: ExtractMode = "all", *,
         return result
     except Exception as exc:
         message = str(exc)
-        if stage == "AUDIO_FAILED" and "没有可用的音轨" in message:
+        if isinstance(exc, NoAudioError):
             return fail("NO_AUDIO", "视频没有可用音轨")
         if stage == "PARSE_FAILED" and platform == "douyin" and not cookie and "Cookie" in message:
             return fail("COOKIE_REQUIRED", "请配置抖音 Cookie")

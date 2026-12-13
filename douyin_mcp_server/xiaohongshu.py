@@ -126,7 +126,7 @@ class XiaohongshuProcessor(DouyinProcessor):
         return json.loads(payload)
 
     @staticmethod
-    def _pick_video_url(note: dict) -> str:
+    def _video_streams(note: dict):
         stream = (
             note.get("video", {})
             .get("media", {})
@@ -141,17 +141,47 @@ class XiaohongshuProcessor(DouyinProcessor):
             if not isinstance(items, list):
                 continue
             items = sorted(
-                items,
-                key=lambda item: bool((item or {}).get("defaultStream")),
+                (item for item in items if isinstance(item, dict)),
+                key=lambda item: bool(item.get("defaultStream")),
                 reverse=True,
             )
-            for item in items:
-                if item.get("masterUrl"):
-                    return item["masterUrl"]
-                backups = item.get("backupUrls") or []
-                if backups:
-                    return backups[0]
-        return ""
+            yield from items
+
+    @staticmethod
+    def _stream_urls(item: dict):
+        backups = item.get("backupUrls")
+        yield from (url for url in [item.get("masterUrl"),
+                                    *(backups if isinstance(backups, list) else [])]
+                    if isinstance(url, str) and url)
+
+    @staticmethod
+    def _audio_priority(item: dict) -> int:
+        channels = item.get("audioChannels")
+        bitrate = item.get("audioBitrate")
+        codec = item.get("audioCodec")
+        try:
+            if float(channels or 0) > 0 or float(bitrate or 0) > 0:
+                return 0
+        except (TypeError, ValueError):
+            pass
+        if isinstance(codec, str) and codec.strip().lower() not in {"", "none", "unknown", "null"}:
+            return 0
+        if channels in (0, "0") or bitrate in (0, "0"):
+            return 2
+        return 1
+
+    @classmethod
+    def _pick_video_url(cls, note: dict) -> str:
+        return next((url for item in cls._video_streams(note) for url in cls._stream_urls(item)), "")
+
+    @classmethod
+    def _spoken_video_urls(cls, note: dict) -> list[str]:
+        streams = sorted(cls._video_streams(note), key=cls._audio_priority)
+        variants = [list(cls._stream_urls(item)) for item in streams]
+        # 同一变体的 CDN 备用地址往往是同一个文件，先探测不同变体。
+        urls = [urls[0] for urls in variants if urls]
+        urls.extend(url for group in variants for url in group[1:])
+        return list(dict.fromkeys(urls))[:3]
 
     def parse_share_url(self, share_text: str) -> dict:
         if not self.xiaohongshu_cookie:
@@ -175,6 +205,7 @@ class XiaohongshuProcessor(DouyinProcessor):
         title = re.sub(r'[\\/:*?"<>|]', "_", title)
         return {
             "url": video_url,
+            "spoken_video_urls": self._spoken_video_urls(note),
             "title": title,
             "video_id": note_id,
             "platform": "xiaohongshu",

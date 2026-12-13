@@ -16,6 +16,22 @@ from xiaohongshu_downloader import XiaohongshuProcessor  # noqa: E402
 
 
 class XiaohongshuParserTests(unittest.TestCase):
+    def test_spoken_selection_prefers_audio_without_changing_download(self):
+        def stream(name, **metadata):
+            return {"masterUrl": name, **metadata}
+
+        note = {"video": {"media": {"stream": {
+            "EF5": [stream("silent", audioChannels=0, audioBitrate=0)],
+            "EF6": [stream("unknown")],
+            "EF4": [stream("audible", audioChannels=2, audioCodec="aac")],
+            "EF7": [stream("extra", audioChannels=0)],
+        }}}}
+        self.assertEqual(XiaohongshuProcessor._pick_video_url(note), "silent")
+        self.assertEqual(
+            XiaohongshuProcessor._spoken_video_urls(note),
+            ["audible", "unknown", "silent"],
+        )
+
     def test_resolve_note_uses_intermediate_redirect_before_login(self):
         note_url = (
             "https://www.xiaohongshu.com/discovery/item/6a8d5e4b00000000100238fa"

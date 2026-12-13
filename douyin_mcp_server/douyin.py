@@ -155,6 +155,10 @@ def sanitize_title(title: str) -> str:
     return re.sub(r'[\\/:*?"<>|]', '_', title)
 
 
+class NoAudioError(ValueError):
+    """媒体文件中没有可用的音轨。"""
+
+
 class DouyinProcessor:
     """抖音视频处理器"""
 
@@ -408,7 +412,10 @@ class DouyinProcessor:
             return mp3_path
         except ffmpeg.Error as mp3_error:
             message = _ffmpeg_user_message(mp3_error)
-            if message.startswith(("视频中没有", "下载的视频文件损坏")):
+            if message.startswith("视频中没有"):
+                mp3_path.unlink(missing_ok=True)
+                raise NoAudioError(f"提取音频失败：{message}") from mp3_error
+            if message.startswith("下载的视频文件损坏"):
                 raise ValueError(f"提取音频失败：{message}") from mp3_error
 
             mp3_path.unlink(missing_ok=True)

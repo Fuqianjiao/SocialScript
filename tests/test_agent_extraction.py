@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from douyin_mcp_server import cli, extraction, server
+from douyin_mcp_server.douyin import NoAudioError
 from douyin_mcp_server.network import DOUYIN_HOSTS, safe_get
 from web.app import app
 
@@ -84,3 +85,34 @@ def test_legacy_mcp_metadata_runs_sync_parser_off_event_loop(monkeypatch):
     for tool in (server.parse_douyin_video_info, server.get_douyin_download_link):
         result = json.loads(asyncio.run(tool("https://www.douyin.com/video/123")))
         assert result["status"] == "success"
+
+
+@pytest.mark.parametrize("second_has_audio", [True, False])
+def test_xiaohongshu_retries_only_after_no_audio(monkeypatch, tmp_path, second_has_audio):
+    urls = ["https://video.xhscdn.com/a", "https://video.xhscdn.com/b"]
+    processor = Mock(temp_dir=tmp_path / "work")
+    processor.parse_share_url.return_value = dict(
+        video_id="123", url=urls[0], spoken_video_urls=urls, title="标题", body_text="正文"
+    )
+    video = tmp_path / "video.mp4"
+    def download(info, **kwargs):
+        assert not video.exists()
+        video.touch()
+        return video
+
+    processor.download_video.side_effect = download
+    processor.extract_audio.side_effect = [
+        NoAudioError(), tmp_path / "audio.mp3" if second_has_audio else NoAudioError()
+    ]
+    processor.extract_text_from_audio.return_value = "口播"
+    monkeypatch.setattr(extraction, "XiaohongshuProcessor", Mock(return_value=processor))
+    result = extraction.extract_content(
+        "https://www.xiaohongshu.com/explore/123", api_key="test", xiaohongshu_cookie="test=1"
+    )
+    assert [call.args[0]["url"] for call in processor.download_video.call_args_list] == urls
+    assert result["body_text"] == "正文"
+    if second_has_audio:
+        assert result["success"] and result["spoken_text"] == "口播"
+    else:
+        assert result["error"]["code"] == "NO_AUDIO"
+        processor.extract_text_from_audio.assert_not_called()
