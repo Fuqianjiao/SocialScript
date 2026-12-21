@@ -201,10 +201,17 @@ class XiaohongshuProcessor(DouyinProcessor):
             raise ValueError(f"小红书笔记解析失败：{message}")
 
         video_url = self._pick_video_url(note)
+        images = note.get("imageList") or []
+        first = images[0] if images else {}
+        cover_url = first.get("urlDefault") or first.get("urlPre") or ""
+        if not cover_url:
+            infos = first.get("infoList") or []
+            cover_url = next((i.get("url") for i in infos if i.get("url")), "")
         title = (note.get("title") or note.get("desc") or f"xiaohongshu_{note_id}").strip()
         title = re.sub(r'[\\/:*?"<>|]', "_", title)
         return {
             "url": video_url,
+            "cover_url": cover_url,
             "spoken_video_urls": self._spoken_video_urls(note),
             "title": title,
             "video_id": note_id,

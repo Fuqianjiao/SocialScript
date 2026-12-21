@@ -159,6 +159,15 @@ class NoAudioError(ValueError):
     """媒体文件中没有可用的音轨。"""
 
 
+def _cover_url(video: dict) -> str:
+    """官方封面：优先原图封面，其次静态封面，最后动态封面。"""
+    for key in ("origin_cover", "cover", "dynamic_cover"):
+        urls = ((video.get(key) or {}).get("url_list") or [])
+        if urls:
+            return urls[0]
+    return ""
+
+
 class DouyinProcessor:
     """抖音视频处理器"""
 
@@ -255,7 +264,7 @@ class DouyinProcessor:
 
         title = (aweme.get('desc') or f'douyin_{video_id}').strip()
         title = sanitize_title(title)
-        return {'url': url_list[0] if url_list else "", 'title': title,
+        return {'url': url_list[0] if url_list else "", 'cover_url': _cover_url(video), 'title': title,
                 'video_id': video_id, 'body_text': aweme.get('desc') or '',
                 'display_title': aweme.get('caption') or aweme.get('desc') or '',
                 'author': aweme.get('author') or {}}
@@ -308,6 +317,7 @@ class DouyinProcessor:
 
         return {
             "url": video_url,
+            "cover_url": _cover_url(data.get("video") or {}),
             "title": desc,
             "video_id": video_id,
             "body_text": data.get("desc") or "",

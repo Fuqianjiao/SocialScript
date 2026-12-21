@@ -62,6 +62,7 @@ class VideoInfoResponse(BaseModel):
     video_id: str = ""
     title: str = ""
     download_url: str = ""
+    cover_url: str = ""
     error: str = ""
 
 
@@ -72,6 +73,7 @@ class ExtractResponse(BaseModel):
     title: str = ""
     text: str = ""
     download_url: str = ""
+    cover_url: str = ""
     error: str = ""
 
 
@@ -104,7 +106,8 @@ def _legacy_video_fields(result: dict) -> dict:
     if result["platform"] == "douyin" and result["body_text"] is not None:
         title = result["body_text"].strip() or f"douyin_{result['content_id']}"
     fields = dict(video_id=result["content_id"], title=sanitize_title(title.strip()),
-                  download_url=result["media"]["download_url"])
+                  download_url=result["media"]["download_url"],
+                  cover_url=result["media"].get("cover_url") or "")
     VIDEO_INFO_CACHE[fields["video_id"]] = {
         "url": fields["download_url"], "platform": result["platform"], **fields
     }

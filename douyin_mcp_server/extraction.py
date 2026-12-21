@@ -70,7 +70,7 @@ def extract_content(url: str, extract_mode: ExtractMode = "all", *,
                       title=info.get("display_title") or info["title"],
                       author={"name": author.get("nickname"),
                               "id": author.get("uid") or author.get("userId")},
-                      media={"download_url": info["url"] or None, "duration_seconds": None})
+                      media={"download_url": info["url"] or None, "cover_url": info.get("cover_url") or None, "duration_seconds": None})
         if extract_mode != "spoken":
             result["body_text"] = info.get("body_text", "")
         if extract_mode != "metadata":
