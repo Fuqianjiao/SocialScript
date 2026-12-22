@@ -5,7 +5,7 @@ import requests
 
 DOUYIN_HOSTS = ("douyin.com", "iesdouyin.com")
 XHS_HOSTS = ("xiaohongshu.com", "xhslink.com", "xhslink.cn")
-DOUYIN_MEDIA = DOUYIN_HOSTS + ("douyinvod.com", "bytecdn.cn", "bytecdn.com", "byteimg.com", "iesdouyinvod.com", "douyinpic.com")
+DOUYIN_MEDIA = DOUYIN_HOSTS + ("douyinvod.com", "bytecdn.cn", "bytecdn.com", "byteimg.com", "iesdouyinvod.com", "douyinpic.com", "zjcdn.com")
 XHS_MEDIA = ("xhscdn.com", "xiaohongshu.com")
 MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024
 
